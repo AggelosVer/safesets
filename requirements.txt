@@ -1,0 +1,15 @@
+# APIN-D-26-00857 — Python dependencies
+# Tested on Python 3.11 / macOS 14+ / Apple Silicon
+
+numpy>=1.26
+pandas>=2.1
+scipy>=1.11
+matplotlib>=3.8
+networkx>=3.2
+mlxtend>=0.23
+cvxpy>=1.4
+highspy>=1.5
+python-louvain>=0.16
+tqdm>=4.66
+jupyter>=1.0
+ipykernel>=6.27

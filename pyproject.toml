@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "apin"
+version = "0.1.0"
+description = "Revision experiments for APIN-D-26-00857: privacy-preserving data mining with safe sets and LP"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [
+    {name = "Angelos Verykios"},
+    {name = "Alexis C. Kaporis"},
+    {name = "Grigorios Feretzakis"},
+    {name = "Evgenia Paxinou"},
+    {name = "Elias C. Stavropoulos"},
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+apin = ["py.typed"]
