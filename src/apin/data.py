@@ -69,85 +69,49 @@ SYNTHETIC_CONFIGS = [
 
 
 # ---------------------------------------------------------------------------
-# Real benchmarks: multiple URL candidates per dataset.
-# The downloader tries each in order and follows redirects (including 300).
+# Real benchmarks.
+#
+# v1.1: the historical FIMI host (fimi.uantwerpen.be) and the SPMF site are
+# frequently unreachable from scripts. The URLs below are public GitHub mirrors
+# whose content was verified against the reference statistics of the FIMI
+# repository (number of transactions, number of items, average length) and is
+# pinned by MD5. Some mirrors prepend a header line "<n_trans> <n_items>"; the
+# loader detects and drops it.
 # ---------------------------------------------------------------------------
 
+_RAW = "https://raw.githubusercontent.com/"
+_M1 = _RAW + "HamiciRyadh/data-mining-close/master/datasets/"
+_M2 = _RAW + "NajwaLaabid/Frequent-Itemset-Mining/master/code/datasets/"
+_M3 = _RAW + "narendrababu-um/t10i4d100kdatapac/master/data-raw/"
 SPMF1 = "https://www.philippe-fournier-viger.com/spmf/datasets/"
-SPMF2 = "http://www.philippe-fournier-viger.com/spmf/datasets/"
-GH1 = "https://raw.githubusercontent.com/jrlewi/fimi-mirror/main/"
-GH2 = "https://raw.githubusercontent.com/Heroes-of-Time/transaction-datasets/master/"
-GH3 = "https://raw.githubusercontent.com/aliakbarbadri/fimi/master/"
 FIMI = "http://fimi.uantwerpen.be/data/"
 
 DATASETS: dict[str, dict] = {
-    "retail": dict(
-        sigma=0.05,
-        urls=[
-            SPMF1 + "retail.txt",
-            SPMF2 + "retail.txt",
-            GH1 + "retail.dat",
-            GH2 + "retail.dat",
-            GH3 + "retail.dat",
-            FIMI + "retail.dat",
-        ],
-    ),
+    # name: sigma used in the paper, reference stats, md5 of the mirror file
     "mushroom": dict(
-        sigma=0.40,
-        urls=[
-            SPMF1 + "mushroom.txt",
-            SPMF2 + "mushroom.txt",
-            GH1 + "mushroom.dat",
-            GH2 + "mushroom.dat",
-            GH3 + "mushroom.dat",
-            FIMI + "mushroom.dat",
-        ],
+        sigma=0.40, n_trans=8124, n_items=119, md5="99a76dd55a6dd35bb30c21a4d2192757",
+        urls=[_M1 + "mushroom.dat", SPMF1 + "mushrooms.txt", FIMI + "mushroom.dat"],
     ),
     "chess": dict(
-        sigma=0.85,
-        urls=[
-            SPMF1 + "chess.txt",
-            SPMF2 + "chess.txt",
-            GH1 + "chess.dat",
-            GH2 + "chess.dat",
-            GH3 + "chess.dat",
-            FIMI + "chess.dat",
-        ],
+        sigma=0.85, n_trans=3196, n_items=75, md5="75b48331581d81acef210c430f20ae7d",
+        urls=[_M1 + "chess.dat", SPMF1 + "chess.txt", FIMI + "chess.dat"],
+    ),
+    "retail": dict(
+        sigma=0.005, n_trans=88162, n_items=16470, md5="ec616a4222c9e688a10d0c7c2fb73896",
+        urls=[_M2 + "retail/retail.dat", SPMF1 + "retail.txt", FIMI + "retail.dat"],
     ),
     "T10I4D100K": dict(
-        sigma=0.02,
-        urls=[
-            SPMF1 + "T10I4D100K.txt",
-            SPMF2 + "T10I4D100K.txt",
-            GH1 + "T10I4D100K.dat",
-            GH2 + "T10I4D100K.dat",
-            GH3 + "T10I4D100K.dat",
-            FIMI + "T10I4D100K.dat",
-        ],
+        sigma=0.005, n_trans=100000, n_items=870, md5="055939c301baf65b748ca191299f767d",
+        urls=[_M3 + "T10I4D100K.csv", SPMF1 + "T10I4D100K.txt", FIMI + "T10I4D100K.dat"],
     ),
-    "kosarak": dict(
-        sigma=0.02,
-        urls=[
-            SPMF1 + "kosarak.txt",
-            SPMF2 + "kosarak.txt",
-            GH1 + "kosarak.dat",
-            GH2 + "kosarak.dat",
-            FIMI + "kosarak.dat",
-        ],
-    ),
-    "BMS-WebView-1": dict(
-        sigma=0.005,
-        urls=[
-            SPMF1 + "BMS1_spmf.txt",
-            SPMF2 + "BMS1_spmf.txt",
-            GH2 + "BMS1.dat",
-            FIMI + "BMS-WebView-1.dat",
-        ],
+    "accidents": dict(
+        sigma=0.70, n_trans=340183, n_items=468, md5="27572b24b75259b14ee097913a3e68c9",
+        urls=[_M2 + "accidents/accidents.dat", SPMF1 + "accidents.txt", FIMI + "accidents.dat"],
     ),
 }
 
-DEFAULT_REAL = ["retail", "mushroom", "chess", "T10I4D100K"]
-EXTENDED_REAL = DEFAULT_REAL + ["kosarak", "BMS-WebView-1"]
+DEFAULT_REAL = ["mushroom", "chess", "retail", "T10I4D100K"]
+EXTENDED_REAL = DEFAULT_REAL + ["accidents"]
 
 
 def _data_dir() -> Path:
@@ -208,7 +172,7 @@ def _build_opener() -> urllib.request.OpenerDirector:
     return urllib.request.build_opener(_SmartRedirectHandler())
 
 
-def _try_download(url: str, target: Path, timeout: int = 60) -> bool:
+def _try_download(url: str, target: Path, timeout: int = 300) -> bool:
     """Try one URL. Returns True on success, False on failure."""
     try:
         opener = _build_opener()
@@ -288,23 +252,32 @@ def download_dataset(name: str, force: bool = False) -> Path | None:
 
 
 def load_fimi(path: Path | str) -> list[set]:
-    """Load a transaction file into a list of sets of int items."""
-    transactions: list[set] = []
+    """Load a transaction file (one transaction per line, space-separated
+    non-negative integers) into a list of sets. A leading header line of the
+    form "<n_trans> <n_items>" (used by some mirrors) is detected and dropped.
+    """
     with open(path, "r") as f:
-        for line in f:
-            parts = line.strip().split()
-            if not parts:
+        lines = [ln for ln in f.read().splitlines() if ln.strip()]
+    if lines:
+        head = lines[0].split()
+        if len(head) == 2 and head[0].isdigit() and int(head[0]) == len(lines) - 1:
+            lines = lines[1:]
+    transactions: list[set] = []
+    for line in lines:
+        items = set()
+        for p in line.split():
+            try:
+                v = int(p)
+            except ValueError:
                 continue
-            items: list[int] = []
-            for p in parts:
-                if not p:
-                    continue
-                try:
-                    v = int(p)
-                except ValueError:
-                    continue
-                if v >= 0:
-                    items.append(v)
-            if items:
-                transactions.append(set(items))
+            if v >= 0:
+                items.add(v)
+        if items:
+            transactions.append(items)
     return transactions
+
+
+def load_dataset(name: str) -> list[set] | None:
+    """Download (if needed) and load a benchmark dataset by name."""
+    path = download_dataset(name)
+    return load_fimi(path) if path is not None else None

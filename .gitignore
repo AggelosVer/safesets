@@ -21,9 +21,7 @@ env/
 
 .idea/
 
-results/*.csv
 
-results/*.json
 
 *.log
 
@@ -45,3 +43,8 @@ results/*.json
 
 *.blg
 
+
+# downloaded benchmark data
+data/*.dat
+data/*.txt
+logs/

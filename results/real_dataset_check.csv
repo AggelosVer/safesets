@@ -1,0 +1,6 @@
+dataset,ok,md5_match,n_trans,n_items,avg_len,sigma_used
+mushroom,True,True,8124,119,23.0,0.4
+chess,True,True,3196,75,37.0,0.85
+retail,True,True,88162,16470,10.31,0.005
+T10I4D100K,True,True,100000,870,10.1,0.005
+accidents,True,True,340183,468,33.81,0.7

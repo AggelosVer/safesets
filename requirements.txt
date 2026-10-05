@@ -6,10 +6,9 @@ pandas>=2.1
 scipy>=1.11
 matplotlib>=3.8
 networkx>=3.2
-mlxtend>=0.23
+# mlxtend no longer required (v1.1 uses its own exact Eclat miner)
 cvxpy>=1.4
 highspy>=1.5
 python-louvain>=0.16
 tqdm>=4.66
-jupyter>=1.0
-ipykernel>=6.27
+tabulate>=0.9

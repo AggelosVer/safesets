@@ -1,137 +1,59 @@
-"""Script 02 — Real benchmark experiments (Tables 4 and 6).
+"""Script 02 - real benchmark experiments (reviewers R3 #1, R5 #1).
 
-Downloads FIMI datasets on first run, then runs 20 trials per dataset with
-random sensitive-itemset selections. Reports both dataset properties (Table 4)
-and per-dataset metrics with mean ± std-dev (Table 6).
-
-Output: results/real_dataset_properties.csv, results/real_results.csv
+Mushroom, Chess, Retail and T10I4D100K (plus Accidents with --extended).
+Frequent itemsets are mined once per dataset (mining time recorded) and each of
+the 20 trials draws a different random set of 2-5 sensitive itemsets.
+Output: results/real_properties.csv, results/real_raw.csv, results/real_summary.csv
 """
 from __future__ import annotations
 
-import argparse
-import warnings
-from pathlib import Path
+import time
 
-import numpy as np
 import pandas as pd
 from tqdm.auto import tqdm
 
-from apin import (
-    DATASETS,
-    DEFAULT_REAL,
-    EXTENDED_REAL,
-    download_dataset,
-    load_fimi,
-    run_one_trial,
-)
+from _common import Timer, parser, save, summarize
+from apin import (DATASETS, DEFAULT_REAL, EXTENDED_REAL, dependency_graph, graph_density,
+                  graph_modularity, load_dataset, mine_frequent_itemsets, run_one_trial)
 
-warnings.filterwarnings("ignore", category=DeprecationWarning)
-warnings.filterwarnings("ignore", category=FutureWarning)
-warnings.filterwarnings("ignore", category=UserWarning)
-
-
-CONFIG = dict(
-    n_trials=20,
-    datasets="default",  # "default" (4) or "extended" (6)
-    full_lp_for_all=False,
-    # Datasets to also include the full-space LP comparison for (slow on
-    # very large |F|; "mushroom" is small enough to be fast).
-    full_lp_for=("mushroom",),
-)
+METRICS = ["size_C", "DimRed", "n_F_C", "Util_LP", "Util_R", "Util_R_all", "Util_R_full", "Priv",
+           "Fid", "lost_pct", "Speedup", "Speedup_E2E", "t_graph", "t_safe", "t_lp_safe",
+           "t_realize", "t_e2e_safe", "t_lp_full", "t_realize_full", "t_e2e_full"]
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--trials", type=int, default=CONFIG["n_trials"])
-    ap.add_argument("--datasets", choices=["default", "extended"], default=CONFIG["datasets"])
-    ap.add_argument("--full-lp-all", action="store_true",
-                    help="Run full-space LP on every dataset (very slow on large datasets).")
-    ap.add_argument("--out-dir", default="results")
+    ap = parser(__doc__, 20)
+    ap.add_argument("--extended", action="store_true", help="also run Accidents (340k transactions)")
     args = ap.parse_args()
-
-    n_trials = args.trials
-    pool = EXTENDED_REAL if args.datasets == "extended" else DEFAULT_REAL
-    full_lp_for = (
-        set(pool)
-        if (args.full_lp_all or CONFIG["full_lp_for_all"])
-        else set(CONFIG["full_lp_for"])
-    )
-
-    print(f"Real benchmarks: {n_trials} trials × {len(pool)} datasets")
-    print(f"Datasets: {pool}")
-    print(f"Full-space LP for: {sorted(full_lp_for)}")
-    print()
-
-    real_props: list[dict] = []
-    real_rows: list[dict] = []
-
-    for name in pool:
-        path = download_dataset(name)
-        if path is None:
-            print(f"Skipping {name} -- no file.")
-            continue
-        sigma = DATASETS[name]["sigma"]
-        print(f"=== {name} (σ={sigma}) ===")
-        transactions = load_fimi(path)
-        n_items_total = len(set().union(*transactions))
-        print(f"  {len(transactions)} transactions, {n_items_total} distinct items.")
-
-        do_full_lp = name in full_lp_for
-        rows = []
-        for trial in tqdm(range(n_trials), leave=False):
-            r = run_one_trial(
-                transactions,
-                sigma=sigma,
-                random_state=3000 + trial,
-                measure_fid=True,
-                also_full_lp=do_full_lp,
-            )
-            if r is not None:
-                r["dataset"] = name
-                rows.append(r)
-
-        if not rows:
-            print(f"  (no trials returned data)")
-            print()
-            continue
-
-        df = pd.DataFrame(rows)
-        real_props.append(dict(
-            dataset=name,
-            n_items=int(df["n_items"].iloc[0]),
-            n_trans=int(df["n_trans"].iloc[0]),
-            sigma=sigma,
-            n_F=int(df["n_F"].mean()),
-            rho=df["rho"].mean(),
-            Q=df["Q"].mean(),
-        ))
-        agg_keys = ["DimRed", "Speedup", "Util_LP", "Priv", "Fid"]
-        agg = {col: (df[col].mean(), df[col].std()) for col in agg_keys}
-        real_rows.append(dict(
-            dataset=name,
-            **{f"{k}_mean": v[0] for k, v in agg.items()},
-            **{f"{k}_std":  v[1] for k, v in agg.items()},
-        ))
-        spd = (
-            f"{agg['Speedup'][0]:.2f}×±{agg['Speedup'][1]:.2f}"
-            if not np.isnan(agg["Speedup"][0])
-            else "skipped"
-        )
-        print(
-            f"  DimRed={agg['DimRed'][0]:.1f}±{agg['DimRed'][1]:.1f}  "
-            f"Speedup={spd}  "
-            f"Util_LP={agg['Util_LP'][0]:.1f}  "
-            f"Priv={agg['Priv'][0]:.1f}  "
-            f"Fid={agg['Fid'][0]:.1f}"
-        )
-        print()
-
-    out_dir = Path(args.out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    pd.DataFrame(real_props).to_csv(out_dir / "real_dataset_properties.csv", index=False)
-    pd.DataFrame(real_rows).to_csv(out_dir / "real_results.csv", index=False)
-    print(f"Wrote {out_dir / 'real_dataset_properties.csv'}")
-    print(f"Wrote {out_dir / 'real_results.csv'}")
+    trials = 2 if args.quick else args.trials
+    names = (["mushroom", "chess"] if args.quick else (EXTENDED_REAL if args.extended else DEFAULT_REAL))
+    props, rows = [], []
+    with Timer(f"Real benchmarks: {trials} trials x {names}"):
+        for name in names:
+            D = load_dataset(name)
+            if D is None:
+                print(f"  !! skipping {name}: data not available")
+                continue
+            sigma = DATASETS[name]["sigma"]
+            t0 = time.perf_counter()
+            F = mine_frequent_itemsets(D, sigma)
+            t_mine = time.perf_counter() - t0
+            items = sorted(set().union(*D))
+            G = dependency_graph(F, items)
+            props.append(dict(dataset=name, n_trans=len(D), n_items=len(items),
+                              avg_len=sum(map(len, D)) / len(D), sigma=sigma, n_F=len(F),
+                              n_F_ge2=sum(len(X) >= 2 for X in F), rho=graph_density(G),
+                              Q=graph_modularity(G), t_mine=t_mine))
+            print(f"  {name}: |D|={len(D)} |I|={len(items)} sigma={sigma} |F|={len(F)} mine={t_mine:.2f}s")
+            for t in tqdm(range(trials), desc=name, leave=False):
+                r = run_one_trial(D, sigma, random_state=3000 + t, F_pre=F, t_mine_pre=t_mine,
+                                  also_full_pipeline=True)
+                if r:
+                    rows.append(dict(dataset=name, trial=t, **r))
+    save(pd.DataFrame(props), "real_properties.csv")
+    df = pd.DataFrame(rows)
+    save(df, "real_raw.csv")
+    save(summarize(df, ["dataset", "sigma", "eps"], METRICS), "real_summary.csv")
 
 
 if __name__ == "__main__":

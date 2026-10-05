@@ -1,166 +1,88 @@
-"""Script 04 — Baseline comparison (Table 7).
+"""Script 04 - baseline comparison under the SAME protocol (reviewers R3, R5 #2).
 
-Compares Ours (LP + safe sets + Realize) against three baselines on the same
-trials and same sensitive-itemset draws. Reports paired Wilcoxon signed-rank
-tests on per-trial Util_realized differences.
+Every method runs on the same databases, with the same sensitive itemsets, for
+the same 20 trials. Utility is the REALIZED utility on the sanitized database
+(Eq. 24 with supp_{D'}), which is the only quantity comparable across methods.
 
-Output: results/baseline_results.csv, results/baseline_summary.csv
+Methods:
+  naive_deletion        random deletion of supporting transactions
+  random_perturbation   random removal of items of X from supporting T
+  greedy_border         greedy side-effect-minimizing removal, no LP, no safe set
+  lp_no_safe_set        our LP + realization with C = I (ablation)
+  ours                  LP + realization on the safe set (v1.1 objective)
+  ours_v10_objective    as ours, with the v1.0 LP objective (sensitive terms
+                        not anchored) -- reported for transparency
+Times exclude the frequent-itemset mining step, which is shared.
+Output: results/baselines_raw.csv, results/baselines_summary.csv
 """
 from __future__ import annotations
 
-import argparse
 import random
 import time
-import warnings
-from pathlib import Path
 
-import numpy as np
 import pandas as pd
-import scipy.stats as st
 from tqdm.auto import tqdm
 
-from apin import (
-    DATASETS,
-    DEFAULT_REAL,
-    baseline_border_no_safe,
-    baseline_random_perturbation,
-    baseline_random_transaction_deletion,
-    compute_safe_set,
-    dependency_graph,
-    download_dataset,
-    evaluate_method_metrics,
-    load_fimi,
-    mine_frequent_itemsets,
-    realize,
-    restrict_to_safe_set,
-    solve_lp,
-)
-
-warnings.filterwarnings("ignore", category=DeprecationWarning)
-warnings.filterwarnings("ignore", category=FutureWarning)
-warnings.filterwarnings("ignore", category=UserWarning)
+from _common import Timer, parser, save, summarize
+from apin import (DATASETS, baseline_greedy_border, baseline_lp_no_safe_set,
+                  baseline_random_perturbation, baseline_random_transaction_deletion,
+                  compute_safe_set, default_eps, dependency_graph, evaluate_method_metrics,
+                  generate_synthetic_db, load_dataset, mine_frequent_itemsets, realize,
+                  restrict_to_safe_set, sample_sensitive, solve_lp)
 
 
-CONFIG = dict(
-    dataset="retail",
-    n_trials=10,
-    eps=0.01,
-    out_dir="results",
-)
+def ours(D, F, G, items, S, sigma, eps, anchor=True):
+    C = compute_safe_set(set().union(*S), F, G, items)
+    F_C = restrict_to_safe_set(F, C)
+    S_C = {X for X in S if X <= C}
+    return realize(D, F_C, solve_lp(F_C, S_C, sigma, eps, anchor), S_C, sigma, eps)
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--dataset", default=CONFIG["dataset"])
-    ap.add_argument("--trials", type=int, default=CONFIG["n_trials"])
-    ap.add_argument("--eps", type=float, default=CONFIG["eps"])
-    ap.add_argument("--out-dir", default=CONFIG["out_dir"])
-    args = ap.parse_args()
-
-    if args.dataset not in DATASETS:
-        raise SystemExit(f"Unknown dataset: {args.dataset}. Available: {list(DATASETS)}")
-
-    sigma = DATASETS[args.dataset]["sigma"]
-    eps = args.eps
-
-    print(f"Baselines on {args.dataset} (σ={sigma}, ε={eps}), {args.trials} trials")
-    path = download_dataset(args.dataset)
-    if path is None:
-        raise SystemExit(f"Could not download {args.dataset}.")
-    transactions = load_fimi(path)
-    items = sorted(set().union(*transactions))
-
-    print("Mining frequent itemsets (used by all baselines)...")
-    F_full = mine_frequent_itemsets(transactions, sigma)
-    if not F_full:
-        raise SystemExit("No frequent itemsets at this sigma; aborting.")
-    G = dependency_graph(F_full, items)
-    print(f"  |F| = {len(F_full)},  |I| = {len(items)}")
-    print()
-
-    base_records: list[dict] = []
-    for trial in tqdm(range(args.trials), desc="trials"):
-        rng = random.Random(7000 + trial)
-        candidates = [X for X in F_full if 2 <= len(X) <= 4]
-        if not candidates:
-            continue
-        upper = min(5, len(candidates))
-        lower = min(2, upper)
-        n_sens = rng.randint(lower, upper)
-        S_trial = set(rng.sample(candidates, n_sens))
-        B = set().union(*S_trial)
-
-        # Method 1: Ours (LP + safe sets + realize)
-        t0 = time.perf_counter()
-        C = compute_safe_set(B, F_full, G, items)
-        F_C = restrict_to_safe_set(F_full, C)
-        S_C = {X for X in S_trial if set(X).issubset(C)}
-        fprime = solve_lp(F_C, S_C, sigma, eps)
-        D_ours = realize(transactions, F_C, fprime, S_C, sigma, eps)
-        t_ours = time.perf_counter() - t0
-
-        # Baseline 1: random transaction deletion
-        t0 = time.perf_counter()
-        D_b1 = baseline_random_transaction_deletion(transactions, S_trial, sigma)
-        t_b1 = time.perf_counter() - t0
-
-        # Baseline 2: random item perturbation
-        t0 = time.perf_counter()
-        D_b2 = baseline_random_perturbation(transactions, S_trial, sigma)
-        t_b2 = time.perf_counter() - t0
-
-        # Baseline 3: same LP+Realize but with C = I (no safe sets)
-        t0 = time.perf_counter()
-        D_b3 = baseline_border_no_safe(transactions, F_full, S_trial, sigma, eps)
-        t_b3 = time.perf_counter() - t0
-
-        for name_, D_, t_ in [
-            ("Ours", D_ours, t_ours),
-            ("RandTransDelete", D_b1, t_b1),
-            ("RandPerturbation", D_b2, t_b2),
-            ("BorderNoSafeSets", D_b3, t_b3),
-        ]:
-            m = evaluate_method_metrics(D_, F_full, S_trial, sigma)
-            base_records.append(
-                dict(method=name_, trial=trial, time_s=t_, **m)
-            )
-
-    base_df = pd.DataFrame(base_records)
-    agg = base_df.groupby("method").agg(
-        Priv_mean=("Priv", "mean"),
-        Priv_std=("Priv", "std"),
-        Util_mean=("Util_realized", "mean"),
-        Util_std=("Util_realized", "std"),
-        Time_mean=("time_s", "mean"),
-        Time_std=("time_s", "std"),
-    )
-    print()
-    print(agg)
-    print()
-
-    # Wilcoxon signed-rank: per-trial Util differences (Ours - baseline_k)
-    ours_util = (
-        base_df.query("method=='Ours'").sort_values("trial")["Util_realized"].values
-    )
-    print("Wilcoxon signed-rank tests (one-sided: Ours > baseline):")
-    for b in ["RandTransDelete", "RandPerturbation", "BorderNoSafeSets"]:
-        other = (
-            base_df.query("method==@b").sort_values("trial")["Util_realized"].values
-        )
-        diff = ours_util - other
-        if np.any(diff != 0):
-            stat, p = st.wilcoxon(diff, alternative="greater")
-            print(f"  Ours > {b}: stat={stat:.2f}, p={p:.4g}")
-        else:
-            print(f"  Ours vs {b}: all ties (p=1.0)")
-
-    out_dir = Path(args.out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    base_df.to_csv(out_dir / "baseline_results.csv", index=False)
-    agg.to_csv(out_dir / "baseline_summary.csv")
-    print()
-    print(f"Wrote {out_dir / 'baseline_results.csv'}")
-    print(f"Wrote {out_dir / 'baseline_summary.csv'}")
+    args = parser(__doc__, 20).parse_args()
+    trials = 2 if args.quick else args.trials
+    settings = [("synthetic_n100_m2000", None, 0.05)] + [(n, n, DATASETS[n]["sigma"]) for n in
+                                                          ["mushroom", "chess", "retail", "T10I4D100K"]]
+    if args.quick:
+        settings = [("synthetic_n50_m500", None, 0.10), ("mushroom", "mushroom", 0.40)]
+    rows = []
+    with Timer(f"Baselines: {trials} trials x {len(settings)} settings"):
+        for setting, dname, sigma in settings:
+            eps = default_eps(sigma)
+            real = load_dataset(dname) if dname else None
+            if dname and real is None:
+                print(f"  !! skipping {dname}")
+                continue
+            F_real = mine_frequent_itemsets(real, sigma) if real is not None else None
+            for t in tqdm(range(trials), desc=setting):
+                if real is None:
+                    n, m = (50, 500) if "n50" in setting else (100, 2000)
+                    D = generate_synthetic_db(n, m, seed=1000 * n + t)
+                    F = mine_frequent_itemsets(D, sigma)
+                else:
+                    D, F = real, F_real
+                items = sorted(set().union(*D))
+                G = dependency_graph(F, items)
+                S = sample_sensitive(F, random.Random(5000 + t))
+                methods = {
+                    "naive_deletion": lambda: baseline_random_transaction_deletion(D, S, sigma, seed=t),
+                    "random_perturbation": lambda: baseline_random_perturbation(D, S, sigma, eps, seed=t),
+                    "greedy_border": lambda: baseline_greedy_border(D, F, S, sigma, eps),
+                    "lp_no_safe_set": lambda: baseline_lp_no_safe_set(D, F, S, sigma, eps),
+                    "ours": lambda: ours(D, F, G, items, S, sigma, eps, True),
+                    "ours_v10_objective": lambda: ours(D, F, G, items, S, sigma, eps, False),
+                }
+                for mname, fn in methods.items():
+                    t0 = time.perf_counter()
+                    Dp = fn()
+                    dt = time.perf_counter() - t0
+                    rows.append(dict(setting=setting, method=mname, trial=t, sigma=sigma, eps=eps,
+                                     n_F=len(F), n_sensitive=len(S), time_s=dt,
+                                     **evaluate_method_metrics(Dp, F, S, sigma)))
+    df = pd.DataFrame(rows)
+    save(df, "baselines_raw.csv")
+    save(summarize(df, ["setting", "method"], ["Priv", "Util_realized", "lost_pct", "time_s"]),
+         "baselines_summary.csv")
 
 
 if __name__ == "__main__":

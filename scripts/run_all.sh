@@ -1,50 +1,20 @@
 #!/usr/bin/env bash
-# Run all experiments end-to-end. Activates the venv if it exists.
+# Run all second-round experiments.
+#   bash scripts/run_all.sh           full run (see README for expected time)
+#   bash scripts/run_all.sh --quick   smoke test (a few minutes)
 set -euo pipefail
-
 cd "$(dirname "$0")/.."
-
-if [ -d .venv ]; then
-    # shellcheck disable=SC1091
-    source .venv/bin/activate
-fi
-
-mkdir -p results
-
-echo "================================================================"
-echo "01 — Synthetic experiments"
-echo "================================================================"
-python scripts/01_synthetic.py
-
-echo
-echo "================================================================"
-echo "02 — Real benchmarks"
-echo "================================================================"
-python scripts/02_real_benchmarks.py
-
-echo
-echo "================================================================"
-echo "03 — Sensitivity sweep"
-echo "================================================================"
-python scripts/03_sensitivity.py
-
-echo
-echo "================================================================"
-echo "04 — Baselines"
-echo "================================================================"
-python scripts/04_baselines.py
-
-echo
-echo "================================================================"
-echo "05 — Phase timing"
-echo "================================================================"
-python scripts/05_phase_timing.py
-
-echo
-echo "================================================================"
-echo "06 — LaTeX-ready table snippets"
-echo "================================================================"
-python scripts/06_print_latex_tables.py
-
-echo
-echo "All done. Inputs for the manuscript are in results/."
+[ -d .venv ] && source .venv/bin/activate
+mkdir -p results logs
+Q="${1:-}"
+run () { echo; echo "######## $1 ########"; python "scripts/$1" $Q 2>&1 | tee "logs/${1%.py}.log"; }
+python scripts/00_download_data.py 2>&1 | tee logs/00_download_data.log
+run 01_synthetic.py
+run 02_real_benchmarks.py
+run 03_sensitivity.py
+run 04_baselines.py
+run 05_scalability.py
+run 06_multi_query.py
+run 07_inference_attack.py
+run 08_summarize.py
+echo; echo "All done. Send back the whole results/ and logs/ folders."
